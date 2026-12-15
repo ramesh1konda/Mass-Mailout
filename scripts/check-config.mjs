@@ -5,7 +5,7 @@
 // Usage: node scripts/check-config.mjs [env ...]   (default: dev test prod)
 import { readFileSync, existsSync } from 'node:fs';
 
-const SECRETS = ['SMTP_USER', 'SMTP_PASS', 'CORE_DB_USER', 'CORE_DB_PASSWORD', 'GEMINI_API_KEY', 'API_KEY'];
+const SECRETS = ['SMTP_USER', 'SMTP_PASS', 'CORE_DB_USER', 'CORE_DB_PASSWORD', 'GEMINI_API_KEY', 'API_KEY', 'SESSION_SECRET'];
 const known = new Set(readFileSync(".env.example", "utf8").split(/\r?\n/).map(l => l.match(/^\s*#?\s*([A-Z0-9_]+)\s*=/)?.[1]).filter(Boolean));
 const envs = process.argv.slice(2).length ? process.argv.slice(2) : ['dev', 'test', 'prod'];
 let failed = false;

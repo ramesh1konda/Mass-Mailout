@@ -4,6 +4,7 @@ Change log:
   2026-10-28 RK AIT-TBC Initial version
   2026-10-28 RK AIT-TBC Rewritten as the full project summary (replaces the AI Studio boilerplate)
   2026-10-28 RK AIT-TBC Per-environment config (config/dev|test|prod.env, APP_ENV, SEND_ALLOWLIST)
+  2026-12-15 RK AIT-TBC COREMailing section
 -->
 
 # MassMailer Pro (Mass Mailout)
@@ -11,6 +12,8 @@ Change log:
 MassMailer Pro sends personalised bulk email campaigns to clients from a CSV list. Each email can carry several attachments and a branded HTML design, and can be saved against the client's loan in CORE (ARMNet) as an audit record.
 
 Everything is **safe by default**. Until real sending is switched on, every "send" is a dry run that builds the exact email, attachments included, as a `.eml` file you can open in Outlook. Saving to CORE has its own off switch, a write-nothing dry-run mode, and a guard that refuses production databases.
+
+**COREMailing** (December 2026) runs the app from inside CORE: sign-in against CORE users, a *Find in CORE* recipient picker (loans and their borrowers, guarantors and other parties, filtered without writing SQL), versioned letter templates stored in CORE, and rate review letters with readable merge fields. See [docs/COREMailing.md](docs/COREMailing.md) for the design, setup and open items.
 
 **Main features**
 
