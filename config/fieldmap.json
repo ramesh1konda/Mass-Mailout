@@ -1,0 +1,9 @@
+{
+  "_comment": "AIT-TBC | fieldmap.json | ARMNet @Field(code) -> COREMailing merge name, used only when importing an old CORE .doc letter. With COREMAILING_TEMPLATE_STORE=core the table dbo.AMAL_COREMailing_FieldMap is used instead. Codes below were read from 'Rate Change Confirmation Letter PI (Greater Lending) 903919'; confirm the names.",
+  "688": "Loanid",
+  "1012167": "FirstName",
+  "1012169": "Clientname",
+  "1013155": "EffectiveDate",
+  "1012956": "NewRate",
+  "7611": "NewRepayment"
+}

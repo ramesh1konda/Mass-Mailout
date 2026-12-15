@@ -1,6 +1,7 @@
 // AIT-TBC | types.ts | Ramesh Konda | 2026-10-28 | Shared TypeScript types for campaigns, recipients, sent emails and templates
 // Change log:
 //   2026-10-28 RK AIT-TBC Initial version
+//   2026-12-15 RK AIT-TBC COREMailing: letter templates, CORE data sources, campaign.letter
 
 export interface Recipient {
   id: string;
@@ -51,6 +52,8 @@ export interface Campaign {
   headers: string[]; // Track available CSV columns for merge tags
   templateId: string | null; // null = plain-text email, no template
   bodyIsHtml: boolean;
+  letter?: { id: string; version: number; name: string } | null; // COREMailing letter template the content came from
+  source?: string | null; // 'csv' or the CORE data source key the recipients came from
 }
 
 export interface EmailTemplate {
@@ -63,3 +66,42 @@ export interface EmailTemplate {
 }
 
 export type Step = 'info' | 'recipients' | 'content' | 'attachments' | 'review';
+
+// ---- COREMailing ----
+export type LetterStatus = 'Draft' | 'Active' | 'Retired';
+
+export interface LetterTemplate {
+  id: string;
+  name: string;
+  category: string;
+  dataSource: string | null;
+  status: LetterStatus;
+  version: number;
+  subject: string;
+  body: string;
+  designTemplateId: string | null;
+  updatedBy?: string;
+  updatedAt?: string;
+  versions?: { version: number; subject: string; changeNote?: string; createdBy: string; createdAt: string }[];
+}
+
+export interface CoreColumn { name: string; type: 'text' | 'number' | 'date'; description: string }
+
+export interface CoreSourceMeta {
+  key: string;
+  label: string;
+  columns: CoreColumn[];
+  filters: { column: string; values: (string | number)[] }[];
+  loanIdColumn: string;
+  emailColumn: string;
+  maxRows: number;
+}
+
+export interface CoreQueryResult {
+  columns: string[];
+  total: number;
+  rows: Record<string, unknown>[];
+  truncated: boolean;
+}
+
+export interface CoreUser { login: string; name: string; email: string | null }

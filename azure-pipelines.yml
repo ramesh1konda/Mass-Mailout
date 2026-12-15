@@ -1,6 +1,7 @@
 # AIT-TBC | azure-pipelines.yml | Ramesh Konda | 2026-10-28 | Build pipeline for Mass Mailout: dev, test and master branches
 # Change log:
 #   2026-10-28 RK AIT-TBC Initial version: type-check, build, dry-run + mail server smoke tests, publish artifact
+#   2026-12-15 RK AIT-TBC COREMailing sign-in test
 #   2026-10-28 RK AIT-TBC Per-environment config: APP_ENV from branch, config check, config/active-env in artifact
 
 # One pipeline serves all three branches; the branch decides the environment:
@@ -75,6 +76,9 @@ stages:
             displayName: Mail server smoke test (dry-run mode, APP_ENV=$(appEnv))
             env:
               APP_ENV: $(appEnv)
+
+          - script: npm run test:auth
+            displayName: COREMailing sign-in test (no database)
 
           - script: |
               set -e

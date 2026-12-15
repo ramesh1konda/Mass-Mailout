@@ -1,13 +1,18 @@
 // AIT-TBC | App.tsx | Ramesh Konda | 2026-10-28 | MassMailer Pro main UI: campaign builder, review, history, Admin tab, voice assistant
 // Change log:
 //   2026-10-28 RK AIT-TBC Initial version
+//   2026-12-15 RK AIT-TBC COREMailing: CORE sign-in, recipient finder, letter templates
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { Campaign, Recipient, Attachment, Step, SentCampaign, SentEmail, EmailTemplate } from './types';
+import { Campaign, Recipient, Attachment, Step, SentCampaign, SentEmail, EmailTemplate, CoreSourceMeta, CoreUser, LetterTemplate } from './types';
 import { generateEmailTemplate } from './services/geminiService';
 import CampaignSteps from './components/CampaignSteps';
 import { parseCsv } from './utils/csv';
 import TemplateAdmin from './components/TemplateAdmin';
+import LetterTemplateAdmin from './components/LetterTemplateAdmin';
+import CoreRecipientFinder from './components/CoreRecipientFinder';
+import CoreLogin from './components/CoreLogin';
+import { coreApi } from './services/coreMailingApi';
 import { personalize as mergeFields, renderEmailHtml } from './shared/emailRender.mjs';
 import { GoogleGenAI, LiveServerMessage, Modality, Type, Blob } from '@google/genai';
 
@@ -75,7 +80,13 @@ const App: React.FC = () => {
   const [sendProgress, setSendProgress] = useState(0);
   const [transmissionLog, setTransmissionLog] = useState<string[]>([]);
   // null = mail server not reachable
-  const [mailServer, setMailServer] = useState<{ appEnv?: 'dev' | 'test' | 'prod'; allowList?: string | null; sendEnabled: boolean; from: string | null; core?: { enabled: boolean; server: string | null; database: string | null; procDryRun: boolean; attachDryRuns: boolean } } | null>(null);
+  const [mailServer, setMailServer] = useState<{ appEnv?: 'dev' | 'test' | 'prod'; allowList?: string | null; sendEnabled: boolean; from: string | null; core?: { enabled: boolean; server: string | null; database: string | null; procDryRun: boolean; attachDryRuns: boolean }; coreMailing?: { auth: 'off' | 'core'; data: { mode: 'off' | 'sample' | 'db'; sources: { key: string; label: string }[] }; templateStore: 'core' | 'file' } } | null>(null);
+  // COREMailing
+  const [auth, setAuth] = useState<{ mode: 'off' | 'core'; passwordLogin: boolean; user: CoreUser | null } | null>(null);
+  const [adminTab, setAdminTab] = useState<'designs' | 'letters'>('letters');
+  const [recipientTab, setRecipientTab] = useState<'core' | 'csv'>('core');
+  const [letters, setLetters] = useState<LetterTemplate[]>([]);
+  const coreDataOn = !!mailServer?.coreMailing && mailServer.coreMailing.data.mode !== 'off';
   const logEndRef = useRef<HTMLDivElement>(null);
 
   // Live API State
@@ -97,7 +108,34 @@ const App: React.FC = () => {
 
   useEffect(() => {
     fetch('/api/status').then(r => r.ok ? r.json() : null).then(setMailServer).catch(() => setMailServer(null));
+    coreApi.me().then(setAuth).catch(() => setAuth({ mode: 'off', passwordLogin: false, user: null }));
   }, []);
+
+  const loadLetters = () => coreApi.letters().then(l => setLetters(l.filter(x => x.status === 'Active'))).catch(() => setLetters([]));
+  useEffect(() => { if (!auth || auth.mode === 'off' || auth.user) loadLetters(); }, [auth]);
+
+  // Recipients from the CORE finder: one per loan party; every column becomes a merge field
+  const useCoreRecipients = (rows: Record<string, unknown>[], columns: string[], meta: CoreSourceMeta) => {
+    const seen = new Set<string>();
+    const recipients: Recipient[] = [];
+    for (const row of rows) {
+      const email = String(row[meta.emailColumn] ?? '').trim();
+      // One email per address per loan: a borrower who is also a guarantor on the same loan gets one copy
+      const key = `${email.toLowerCase()}|${row[meta.loanIdColumn] ?? ''}`;
+      if (!email || seen.has(key)) continue;
+      seen.add(key);
+      const data: Record<string, string> = {};
+      for (const c of columns) data[c] = row[c] === null || row[c] === undefined ? '' : String(row[c]);
+      recipients.push({ ...data, id: crypto.randomUUID(), email, name: data.Clientname || data.FirstName || email });
+    }
+    setCampaign(prev => ({ ...prev, recipients, headers: [...columns, ...['email', 'name'].filter(h => !columns.some(c => c.toLowerCase() === h))], source: meta.key }));
+  };
+
+  const applyLetter = (id: string) => {
+    const l = letters.find(x => x.id === id);
+    if (!l) { setCampaign(prev => ({ ...prev, letter: null })); return; }
+    setCampaign(prev => ({ ...prev, subject: l.subject, body: l.body, bodyIsHtml: true, templateId: l.designTemplateId ?? prev.templateId, letter: { id: l.id, version: l.version, name: l.name } }));
+  };
 
   // batch = { id, index } groups a launch's dry-run previews into one folder on the mail server
   const deliver = async (email: Omit<SentEmail, 'status' | 'error'>, batch: { id: string; index: number }, html: string | undefined, recipient: Recipient): Promise<SentEmail> => {
@@ -105,7 +143,7 @@ const App: React.FC = () => {
       const res = await fetch('/api/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: email.recipientEmail, subject: email.personalizedSubject, text: html ? undefined : email.personalizedBody, html, attachments: email.attachments, campaign: campaign.name || 'campaign', batchId: batch.id, index: batch.index, mergeData: recipient }),
+        body: JSON.stringify({ to: email.recipientEmail, subject: email.personalizedSubject, text: html ? undefined : email.personalizedBody, html, attachments: email.attachments, campaign: campaign.name || 'campaign', batchId: batch.id, index: batch.index, mergeData: recipient, letter: campaign.letter ? { id: campaign.letter.id, version: campaign.letter.version } : null }),
       });
       const data = await res.json().catch(() => ({ status: 'failed', error: `HTTP ${res.status}` }));
       return { ...email, status: data.status === 'sent' || data.status === 'dry-run' ? data.status : 'failed', error: data.error, previewUrl: data.preview, core: data.core, sentAt: Date.now() };
@@ -161,6 +199,8 @@ const App: React.FC = () => {
       headers: [],
     templateId: null,
     bodyIsHtml: false,
+    letter: null,
+    source: null,
     });
     setCurrentStep('info');
     setSendProgress(0);
@@ -451,19 +491,26 @@ const App: React.FC = () => {
     } catch (err) { setIsSending(false); }
   };
 
+  if (auth?.mode === 'core' && !auth.user) {
+    return <CoreLogin passwordLogin={auth.passwordLogin} onSignedIn={user => setAuth({ ...auth, user })} />;
+  }
+
   return (
     <div className="min-h-screen p-4 md:p-8 flex flex-col items-center bg-slate-50">
       <header className="w-full max-w-5xl mb-8 flex flex-col md:flex-row justify-between items-center gap-4">
         <div className="text-center md:text-left">
           <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">
-            MassMailer <span className="text-blue-600">Pro</span>
+            CORE<span className="text-blue-600">Mailing</span>
             {mailServer?.appEnv && (
               <span className={`ml-3 align-middle text-xs font-bold px-2 py-1 rounded-full ${mailServer.appEnv === 'prod' ? 'bg-red-600 text-white' : mailServer.appEnv === 'test' ? 'bg-amber-400 text-slate-900' : 'bg-emerald-500 text-white'}`} title="Environment (APP_ENV)">
                 {mailServer.appEnv.toUpperCase()}
               </span>
             )}
           </h1>
-          <p className="text-slate-500 font-medium italic">Advanced Real-time Personalization</p>
+          <p className="text-slate-500 font-medium italic">
+            MassMailer Pro for CORE
+            {auth?.mode === 'core' && auth.user && <> · {auth.user.name} <button className="not-italic text-xs font-bold text-blue-600 hover:underline" onClick={() => coreApi.logout().then(() => setAuth({ ...auth, user: null }))}>Sign out</button></>}
+          </p>
         </div>
         <div className="flex items-center gap-3">
            <button onClick={() => setView(view === 'history' ? 'builder' : 'history')} className={`px-4 py-2 rounded-lg font-semibold transition-all flex items-center gap-2 border ${view === 'history' ? 'bg-blue-50 border-blue-200 text-blue-600' : 'bg-white border-slate-200 text-slate-600 hover:border-blue-300'}`}>
@@ -488,7 +535,20 @@ const App: React.FC = () => {
 
       <main className="w-full max-w-5xl">
         {view === 'admin' ? (
-          <TemplateAdmin templates={templates} serverOnline={!!mailServer} onSaved={loadTemplates} />
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              {(['letters', 'designs'] as const).map(t => (
+                <button key={t} onClick={() => { setAdminTab(t); if (t === 'letters') loadLetters(); }} className={`px-4 py-2 rounded-lg text-sm font-bold border ${adminTab === t ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600'}`}>
+                  {t === 'letters' ? 'Letter templates' : 'Designs (header, footer, styles)'}
+                </button>
+              ))}
+            </div>
+            <div className="bg-white rounded-2xl shadow-xl border border-slate-100 p-6">
+              {adminTab === 'letters'
+                ? <LetterTemplateAdmin designs={templates} />
+                : <TemplateAdmin templates={templates} serverOnline={!!mailServer} onSaved={loadTemplates} />}
+            </div>
+          </div>
         ) : view === 'builder' ? (
           <div className="bg-white rounded-2xl shadow-xl border border-slate-100 overflow-hidden">
             <div className="p-6 md:p-10">
@@ -503,9 +563,20 @@ const App: React.FC = () => {
 
               {currentStep === 'recipients' && (
                 <div className="space-y-6 text-slate-800">
-                   <div className="flex justify-between items-center gap-2">
-                    <h2 className="text-2xl font-bold">Recipients</h2>
+                  {coreDataOn && (
                     <div className="flex gap-2">
+                      <button onClick={() => setRecipientTab('core')} className={`px-4 py-2 rounded-lg text-sm font-bold border ${recipientTab === 'core' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600'}`}>Find in CORE</button>
+                      <button onClick={() => setRecipientTab('csv')} className={`px-4 py-2 rounded-lg text-sm font-bold border ${recipientTab === 'csv' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600'}`}>Upload CSV</button>
+                    </div>
+                  )}
+                  {coreDataOn && recipientTab === 'core' && (
+                    <div className="p-4 border rounded-xl bg-slate-50/50">
+                      <CoreRecipientFinder onUse={useCoreRecipients} initialSource={campaign.source} />
+                    </div>
+                  )}
+                   <div className="flex justify-between items-center gap-2">
+                    <h2 className="text-2xl font-bold">Recipients{campaign.recipients.length > 0 && <span className="ml-2 text-base font-semibold text-slate-400">{campaign.recipients.length}</span>}</h2>
+                    <div className={`flex gap-2 ${coreDataOn && recipientTab === 'core' ? 'hidden' : ''}`}>
                       <button onClick={loadSampleRecipients} className="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold">Load Samples</button>
                       <button onClick={() => csvInputRef.current?.click()} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold shadow-md">Upload CSV</button>
                     </div>
@@ -525,6 +596,16 @@ const App: React.FC = () => {
               {currentStep === 'content' && (
                 <div className="space-y-6">
                   <h2 className="text-2xl font-bold text-slate-800">Template Editor</h2>
+                  <div className="flex flex-wrap items-center gap-4 p-4 bg-blue-50/60 border border-blue-100 rounded-xl">
+                    <label className="flex items-center gap-2 text-sm font-semibold text-slate-600">
+                      Letter template
+                      <select className="px-3 py-2 rounded-lg border bg-white min-w-[16rem]" value={campaign.letter?.id || ''} onChange={(e) => applyLetter(e.target.value)}>
+                        <option value="">None (write the email here)</option>
+                        {letters.filter(l => !l.dataSource || !campaign.source || l.dataSource === campaign.source).map(l => <option key={l.id} value={l.id}>{l.category} · {l.name} (v{l.version})</option>)}
+                      </select>
+                    </label>
+                    {campaign.letter && <span className="text-xs text-slate-500">Edits here apply to this campaign only; change the template itself in Admin.</span>}
+                  </div>
                   <div className="flex flex-wrap items-center gap-4 p-4 bg-slate-50 border rounded-xl">
                     <label className="flex items-center gap-2 text-sm font-semibold text-slate-600">
                       Design template
